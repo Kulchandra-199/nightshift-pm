@@ -79,10 +79,13 @@ function emptyRepo() {
   for (const args of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base']]) spawnSync('git', args, { cwd: wt });
   return wt;
 }
-function withBin(bin, fn) {
-  const before = process.env.TIRION_BIN;
+function withBin(bin, fn, model) {
+  const keys = ['TIRION_BIN', 'NIGHTSHIFT_MODEL', 'TIRION_BUILD_PROVIDER_PROFILE'];
+  const before = keys.map((k) => process.env[k]);
+  keys.forEach((k) => delete process.env[k]);
   process.env.TIRION_BIN = bin;
-  try { return fn(); } finally { if (before === undefined) delete process.env.TIRION_BIN; else process.env.TIRION_BIN = before; }
+  if (model) process.env.NIGHTSHIFT_MODEL = model;
+  try { return fn(); } finally { keys.forEach((k, i) => { if (before[i] === undefined) delete process.env[k]; else process.env[k] = before[i]; }); }
 }
 
 test('builder: when Tirion has no model provider, it says so and uses the stand-in', () => {
@@ -99,4 +102,12 @@ test('builder: when Tirion succeeds, its output is committed as is', () => {
   const built = withBin(bin, () => build('NS-1', wt, 'ticket'));
   assert.equal(built.who, 'Tirion exit 0, completed');
   assert.deepEqual(built.files, ['app/x.js']);
+});
+
+test('builder: when Tirion completes on the local model but writes nothing, it says so and uses the stand-in', () => {
+  const wt = emptyRepo();
+  const bin = fakeTirion(0, { outcome: { status: 'completed' } });
+  const built = withBin(bin, () => build('NS-1', wt, 'ticket'), 'ollama:qwen2.5-coder:7b');
+  assert.equal(built.who, 'stand-in demo/NS-1 (Tirion exit 0, completed on qwen2.5-coder:7b, wrote no files)');
+  assert.deepEqual(built.files.sort(), ['app/due.js', 'test/due.test.js']);
 });

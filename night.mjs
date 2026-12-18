@@ -73,25 +73,29 @@ async function ownerTokenFor() {
 
 export function build(ticketId, wt, ticket) {
   const prompt = `${ticket}\n\nImplement this ticket in this repository with tests. Run node --test 'test/*.test.js' before you finish.`;
-  const env = { ...process.env, TIRION_DISABLE_TELEMETRY: '1', TIRION_DISABLE_TRACE_UPLOADS: '1' };
+  const env = { ...process.env, TIRION_DISABLE_TELEMETRY: '1', TIRION_DISABLE_TRACE_UPLOADS: '1', ...tirionModel() };
   const run = spawnSync(tirionBin(), ['--prompt', prompt, '--cd', wt, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask', '--timeout', '1800'],
     { encoding: 'utf8', env });
   const result = safeJson(run.stdout);
   const tirion = run.error?.code === 'ENOENT' ? 'Tirion not installed'
     : `Tirion exit ${run.status}, ${result?.outcome?.status ?? 'no result'}${result?.error ? `: ${result.error}` : ''}`;
-  let who = tirion;
-  if (run.status !== 0 || sh('git', ['status', '--porcelain'], wt).out.trim() === '') {
+  const wrote = run.status === 0 && sh('git', ['status', '--porcelain'], wt).out.trim() !== '';
+  let who = `${tirion}${env.TIRION_BUILD_BASE_MODEL ? ` on ${env.TIRION_BUILD_BASE_MODEL}` : ''}${run.status === 0 && !wrote ? ', wrote no files' : ''}`;
+  if (!wrote) {
     // Tirion wrote nothing usable tonight (no model provider set up, or it failed): drop any partial output, use the stand-in.
     sh('git', ['reset', '-q', '--hard'], wt); sh('git', ['clean', '-qfd'], wt);
     fs.cpSync(path.join(ROOT, 'demo', ticketId, 'app'), path.join(wt, 'app'), { recursive: true });
     fs.cpSync(path.join(ROOT, 'demo', ticketId, 'test'), path.join(wt, 'test'), { recursive: true });
-    who = `stand-in demo/${ticketId} (${tirion})`;
+    who = `stand-in demo/${ticketId} (${who})`;
   }
   git(wt, 'add', '-A');
   const changed = sh('git', ['diff', '--cached', '--quiet'], wt).status === 1;
   if (changed) git(wt, 'commit', '-q', '-m', `${ticketId}: builder output (${who.startsWith('stand-in') ? 'stand-in' : 'Tirion'})`);
   return { who, changed, files: changed ? git(wt, 'show', '--name-only', '--format=', 'HEAD').split('\n') : [] };
 }
+// NIGHTSHIFT_MODEL=ollama:<model> gives Tirion the same local model for this run only (its settings file is not touched).
+const tirionModel = (m = process.env.NIGHTSHIFT_MODEL ?? '') => m.startsWith('ollama:') && !process.env.TIRION_BUILD_PROVIDER_PROFILE
+  ? { TIRION_BUILD_PROVIDER_PROFILE: 'ollama', TIRION_BUILD_BASE_MODEL: m.slice('ollama:'.length) } : {};
 // TIRION_BIN, else tirion on PATH, else where Tirion's installer puts it with --no-shell-update.
 const tirionBin = () => process.env.TIRION_BIN
   ?? (sh('sh', ['-c', 'command -v tirion']).ok ? 'tirion' : path.join(process.env.HOME ?? '', '.local/bin/tirion'));
