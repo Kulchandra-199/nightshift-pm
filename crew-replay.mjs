@@ -6,7 +6,7 @@ export function recorded(replyExchange, model) {
   const call = (id, name, args, expect) =>
     replyExchange(model, { id, toolCalls: [{ id: `call_${id}`, name, arguments: args }] }, expect);
   return [
-    call('01', 'run_tests', {}, { tools: ['run_tests', 'read_file', 'replace_in_file', 'post', 'open_pr'], userIncludes: ['NS-1'] }),
+    call('01', 'run_tests', {}, { tools: ['run_tests', 'read_file', 'replace_in_file', 'write_file', 'post', 'open_pr'], userIncludes: ['NS-1'] }),
     call('02', 'read_file', { path: 'app/due.js' }, { toolResultIncludes: ['"passed":false'] }),
     call('03', 'replace_in_file', { path: 'app/due.js', find: 't.at < end', replace: 't.at <= end' }, { toolResultIncludes: ['t.at < end'] }),
     call('04', 'run_tests', {}, { toolResultIncludes: ['"ok":true'] }),

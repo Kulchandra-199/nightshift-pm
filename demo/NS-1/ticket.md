@@ -8,4 +8,4 @@ Add `app/due.js` exporting `dueSoon(tickets, now, days)`.
 - Overdue tickets (due before `now`) come first, marked `overdue: true`.
 - Do not change the input array.
 
-Write tests in `test/due.test.js` with `node:test`. `node --test test/` must pass.
+Acceptance tests come with the ticket in `test/due.test.js` (`node:test`). `node --test test/` must pass.
