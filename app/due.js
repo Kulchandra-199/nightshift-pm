@@ -8,7 +8,7 @@ export function dueSoon(tickets, now, days) {
   return tickets
     .filter((t) => t.status !== 'done' && t.due)
     .map((t) => ({ ...t, at: Date.parse(t.due) }))
-    .filter((t) => t.at < end)
+    .filter((t) => t.at <= end)
     .sort((a, b) => a.at - b.at)
     .map(({ at, ...t }) => (at < start ? { ...t, overdue: true } : t));
 }
