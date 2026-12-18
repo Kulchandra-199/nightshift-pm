@@ -103,7 +103,8 @@ const safeJson = (s) => { try { return JSON.parse(s); } catch { return null; } }
 
 // ---- the crew: an Omega agent with five tools, confined to the night's worktree ----
 
-export function crewTools(tool, { wt, post, openPr }) {
+export function crewTools(tool, { wt: dir, post, openPr }) {
+  const wt = path.resolve(dir);
   const inside = (p) => {
     const full = path.resolve(wt, p);
     if (full !== wt && !full.startsWith(wt + path.sep)) throw new Error(`${p} is outside the worktree`);
@@ -136,7 +137,11 @@ export function crewTools(tool, { wt, post, openPr }) {
     }),
     tool({
       name: 'open_pr', description: 'Commit the changes and open a draft pull request for the human to review in the morning.',
-      inputSchema: { title: 'string', body: 'string' }, execute: ({ title, body }) => openPr(title, body),
+      inputSchema: { title: 'string', body: 'string' }, execute: ({ title, body }) => {
+        // Nothing red reaches a human: the tool re-runs the tests itself and refuses while any fail.
+        if (!runTests(wt).passed) throw new Error('tests fail; fix them and run_tests before open_pr');
+        return openPr(title, body);
+      },
     }),
   ];
 }
@@ -149,7 +154,8 @@ export function runTests(wt) {
 }
 
 const CREW_INSTRUCTIONS = `You are the night crew. The builder has written a feature and its tests for the ticket.
-1. Run the tests. 2. If any fail, read the code, make the smallest fix, and run the tests again until they pass.
+1. Run the tests. 2. If any fail, read_file the code under app/ (paths are relative, such as app/due.js), make the smallest fix
+with replace_in_file, copying \`find\` exactly from what read_file returned, and run the tests again until they pass.
 3. Post one short status line to the channel. 4. Open a draft PR. 5. Answer with one paragraph for the morning report.
 Never change a test to make it pass unless the test contradicts the ticket.`;
 
@@ -157,8 +163,19 @@ export async function runCrew({ ticket, wt, post, openPr, model = process.env.NI
   const core = await import(pathToFileURL(path.join(OMEGA_DIR, 'packages/core/dist/index.js')).href);
   const agent = { name: 'Night crew', instructions: CREW_INSTRUCTIONS, providerDefaults: false,
     model: model === 'replay' ? REPLAY_MODEL : model, tools: crewTools(core.tool, { wt, post, openPr }) };
-  const run = () => core.runAgent(agent, `Ticket:\n${ticket}`, { maxTurns: 16 });
-  if (model !== 'replay') return { mode: model, result: await run() };
+  // A small local model often writes its tool call as text (qwen2.5-coder:7b does), so ollama: models go through
+  // Omega's own ReAct text-tool wrapper, which turns "Action / Action Input" lines into real tool calls.
+  const providers = model.startsWith('ollama:') ? [core.withTextToolCalling(
+    core.createOllamaChatProvider({ id: model, model: model.slice('ollama:'.length), numCtx: 16384 }),
+    { onlyWhenNoNativeTools: false, maxParseRetries: 3 })] : undefined;
+  const run = () => core.runAgent(agent, `Ticket:\n${ticket}`, { maxTurns: 16, ...(providers && { providers }) });
+  if (model !== 'replay') {
+    const mode = providers ? `${model} (Omega's ReAct text-tool wrapper)` : model;
+    try { return { mode, result: await run() }; } catch (e) {
+      // A live model can stop the run (a reply the wrapper cannot parse): the night still ends with a report that says so.
+      return { mode, result: { content: `The crew stopped early: ${e.message}`, toolResults: e.result?.toolResults ?? [] } };
+    }
+  }
   const testing = await import(pathToFileURL(path.join(OMEGA_DIR, 'packages/core/dist/testing.js')).href);
   const { recorded } = await import('./crew-replay.mjs');
   const { result } = await testing.withReplay({ exchanges: recorded(testing.replyExchange, REPLAY_MODEL) }, run);
@@ -168,7 +185,7 @@ export async function runCrew({ ticket, wt, post, openPr, model = process.env.NI
 // ---- the morning report ----
 
 export function morningReport({ ticketId, date, channelId, built, crew, tests, pr, messages }) {
-  const calls = crew.result.toolResults.map((c) => `| ${c.name} | ${c.ok ? 'ok' : 'error'} | ${oneLine(c.content)} |`);
+  const calls = crew.result.toolResults.map((c) => `| ${c.name} | ${c.ok ? 'ok' : 'error'} | ${oneLine(c.ok ? c.content : c.error ?? c.content)} |`);
   return `# Morning report: ${ticketId}, night of ${date}
 
 **Decision needed:** ${tests.passed && pr.url ? `review and merge ${pr.url}, or leave it.` : 'nothing to merge; see below.'}
@@ -182,6 +199,8 @@ export function morningReport({ ticketId, date, channelId, built, crew, tests, p
 | Channel | tacitme e2e channel \`${channelId}\` |
 
 ## Crew summary
+_The crew's own words. The table above and the tool calls below are what really happened._
+
 ${crew.result.content}
 
 ## What the crew did
@@ -248,7 +267,8 @@ async function main(argv) {
   while ((await room.pm.receive({ wait: 2 })).length > 0); // saves the builder's and crew's posts to the PM's vault
   const messages = (await room.pm.history()).sort((a, b) => a.seq - b.seq);
   const report = morningReport({ ticketId, date, channelId: room.channelId, built, crew, tests, pr, messages });
-  const file = path.join(ROOT, 'reports', `${ticketId}-${date}${dry ? '-dry' : ''}.md`);
+  const live = (process.env.NIGHTSHIFT_MODEL ?? 'replay') === 'replay' ? '' : `-${process.env.NIGHTSHIFT_MODEL.split(':')[0]}`;
+  const file = path.join(ROOT, 'reports', `${ticketId}-${date}${live}${dry ? '-dry' : ''}.md`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, report);
   await room.pm.send(`Morning report for ${ticketId}: tests ${tests.passed ? 'pass' : 'FAIL'}, ${pr.url ?? pr.note}. Waiting for Kulchandra to approve.`);

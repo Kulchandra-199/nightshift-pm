@@ -27,11 +27,13 @@ test('the builder stand-in fails its own boundary test (the bug the crew must fi
 
 test('crew tools stay inside the worktree and replace exactly one occurrence', async () => {
   const wt = scratch();
-  const tools = byName(crewTools((t) => t, { wt, post: async () => {}, openPr: () => ({}) }));
+  const tools = byName(crewTools((t) => t, { wt, post: async () => {}, openPr: () => ({ opened: true }) }));
   assert.throws(() => tools.read_file.execute({ path: '../../etc/passwd' }), /outside the worktree/);
+  assert.throws(() => tools.open_pr.execute({ title: 't', body: 'b' }), /tests fail/);
   assert.equal(tools.replace_in_file.execute({ path: 'app/due.js', find: 'nope', replace: 'x' }).ok, false);
   assert.equal(tools.replace_in_file.execute({ path: 'app/due.js', find: 't.at < end', replace: 't.at <= end' }).ok, true);
   assert.equal(runTests(wt).passed, true);
+  assert.deepEqual(tools.open_pr.execute({ title: 't', body: 'b' }), { opened: true });
 });
 
 test('the Omega crew finds and fixes the bug, posts, and opens a PR (recorded model replies, real tools)', { skip: !omegaBuilt && 'run npm run setup first' }, async () => {
