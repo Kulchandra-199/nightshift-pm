@@ -4,7 +4,6 @@
   "private": true,
   "description": "Night Shift PM: Tirion writes, an Omega crew tests and fixes overnight, a tacitme channel coordinates, a human approves.",
   "type": "module",
-  "license": "MIT",
   "engines": { "node": ">=22.20" },
   "scripts": {
     "setup": "sh scripts/setup-omega.sh",

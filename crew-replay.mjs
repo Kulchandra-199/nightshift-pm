@@ -16,7 +16,7 @@ export function recorded(replyExchange, model) {
       title: 'NS-1: due-soon list for the morning stand-up',
       body: "Adds `dueSoon(tickets, now, days)` in app/due.js with tests.\n\nNight crew: the builder's version dropped tickets due on the last day of the window (`<` instead of `<=`). Fixed; `node --test 'test/*.test.js'` passes.",
     }, { toolResultIncludes: ['"posted":true'] }),
-    replyExchange(model, { id: '07', text: "The builder's NS-1 code failed 2 of 4 tests: a ticket due exactly at the end of the window was left out. The crew changed one comparison in app/due.js (`<` to `<=`), re-ran the tests (all pass) and opened a draft PR. No tests were changed." },
+    replyExchange(model, { id: '07', text: "The builder's NS-1 code failed 2 of 4 tests: a ticket due exactly at the end of the window was left out. The crew changed one comparison in app/due.js (`<` to `<=`), re-ran the tests (all pass) and handed the branch to open_pr (its row below says whether a draft PR was opened). No tests were changed." },
       { toolResultIncludes: ['"opened"'] }),
   ];
 }
