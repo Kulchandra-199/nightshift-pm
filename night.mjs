@@ -370,7 +370,10 @@ async function main(argv) {
   const base = argv.includes('--base') ? argv[argv.indexOf('--base') + 1] : git(ROOT, 'rev-parse', '--abbrev-ref', 'HEAD');
   const ticket = fs.readFileSync(path.join(ROOT, 'demo', ticketId, 'ticket.md'), 'utf8');
   const date = new Date().toISOString().slice(0, 10);
-  const branch = `night/${ticketId}-${date}`;
+  // A branch already on the remote belongs to an earlier night (maybe an open PR): never reuse or force-push it.
+  const taken = (b) => sh('git', ['ls-remote', '--exit-code', '--heads', 'origin', b], ROOT).ok;
+  let branch = `night/${ticketId}-${date}`;
+  for (let n = 2; !dry && taken(branch); n++) branch = `night/${ticketId}-${date}-${n}`;
   const log = (s) => console.log(`[night] ${s}`);
 
   log(`opening the tacitme channel (${TACIT})`);
