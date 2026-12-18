@@ -73,24 +73,28 @@ async function ownerTokenFor() {
 
 export function build(ticketId, wt, ticket) {
   const prompt = `${ticket}\n\nImplement this ticket in this repository with tests. Run node --test 'test/*.test.js' before you finish.`;
-  const tirion = process.env.TIRION_BIN ?? 'tirion';
   const env = { ...process.env, TIRION_DISABLE_TELEMETRY: '1', TIRION_DISABLE_TRACE_UPLOADS: '1' };
-  const run = spawnSync(tirion, ['--prompt', prompt, '--cd', wt, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask', '--timeout', '1800'],
+  const run = spawnSync(tirionBin(), ['--prompt', prompt, '--cd', wt, '--format', 'result-json', '--prompt-permission-mode', 'fail-on-ask', '--timeout', '1800'],
     { encoding: 'utf8', env });
-  let who;
-  if (run.error?.code === 'ENOENT') {
+  const result = safeJson(run.stdout);
+  const tirion = run.error?.code === 'ENOENT' ? 'Tirion not installed'
+    : `Tirion exit ${run.status}, ${result?.outcome?.status ?? 'no result'}${result?.error ? `: ${result.error}` : ''}`;
+  let who = tirion;
+  if (run.status !== 0 || sh('git', ['status', '--porcelain'], wt).out.trim() === '') {
+    // Tirion wrote nothing usable tonight (no model provider set up, or it failed): drop any partial output, use the stand-in.
+    sh('git', ['reset', '-q', '--hard'], wt); sh('git', ['clean', '-qfd'], wt);
     fs.cpSync(path.join(ROOT, 'demo', ticketId, 'app'), path.join(wt, 'app'), { recursive: true });
     fs.cpSync(path.join(ROOT, 'demo', ticketId, 'test'), path.join(wt, 'test'), { recursive: true });
-    who = 'stand-in (Tirion not installed: copied demo/' + ticketId + ')';
-  } else {
-    const result = safeJson(run.stdout);
-    who = `Tirion, exit ${run.status}, outcome ${result?.outcome ?? 'unknown'}`;
+    who = `stand-in demo/${ticketId} (${tirion})`;
   }
   git(wt, 'add', '-A');
   const changed = sh('git', ['diff', '--cached', '--quiet'], wt).status === 1;
-  if (changed) git(wt, 'commit', '-q', '-m', `${ticketId}: builder output (${who.split(' (')[0]})`);
+  if (changed) git(wt, 'commit', '-q', '-m', `${ticketId}: builder output (${who.startsWith('stand-in') ? 'stand-in' : 'Tirion'})`);
   return { who, changed, files: changed ? git(wt, 'show', '--name-only', '--format=', 'HEAD').split('\n') : [] };
 }
+// TIRION_BIN, else tirion on PATH, else where Tirion's installer puts it with --no-shell-update.
+const tirionBin = () => process.env.TIRION_BIN
+  ?? (sh('sh', ['-c', 'command -v tirion']).ok ? 'tirion' : path.join(process.env.HOME ?? '', '.local/bin/tirion'));
 const safeJson = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
 // ---- the crew: an Omega agent with five tools, confined to the night's worktree ----
@@ -240,7 +244,7 @@ async function main(argv) {
   while ((await room.pm.receive({ wait: 2 })).length > 0); // saves the builder's and crew's posts to the PM's vault
   const messages = (await room.pm.history()).sort((a, b) => a.seq - b.seq);
   const report = morningReport({ ticketId, date, channelId: room.channelId, built, crew, tests, pr, messages });
-  const file = path.join(ROOT, 'reports', `${ticketId}-${date}.md`);
+  const file = path.join(ROOT, 'reports', `${ticketId}-${date}${dry ? '-dry' : ''}.md`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, report);
   await room.pm.send(`Morning report for ${ticketId}: tests ${tests.passed ? 'pass' : 'FAIL'}, ${pr.url ?? pr.note}. Waiting for Kulchandra to approve.`);

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { crewTools, runTests, runCrew, morningReport } from '../night.mjs';
+import { spawnSync } from 'node:child_process';
+import { build, crewTools, runTests, runCrew, morningReport } from '../night.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const OMEGA_DIR = process.env.OMEGA_DIR ?? path.join(ROOT, 'vendor/omega');
@@ -58,4 +59,44 @@ test('the Omega crew finds and fixes the bug, posts, and opens a PR (recorded mo
   assert.match(report, /Decision needed:\*\* review and merge https:\/\/example\.invalid\/pr\/1/);
   assert.match(report, /\| Tests \| pass/);
   assert.match(report, /\| replace_in_file \| ok \|/);
+});
+
+// A fake tirion: prints a result-json like the real one and exits with `status`, optionally writing a file first.
+function fakeTirion(status, result, write) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-tirion-'));
+  const bin = path.join(dir, 'tirion');
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+const cd = process.argv[process.argv.indexOf('--cd') + 1];
+${write ? `require('node:fs').mkdirSync(cd + '/app', { recursive: true }); require('node:fs').writeFileSync(cd + '/app/x.js', 'export const x = 1;\\n');` : ''}
+console.log(JSON.stringify(${JSON.stringify(result)}));
+process.exit(${status});
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"commonjs"}');
+  return bin;
+}
+function emptyRepo() {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'nightshift-wt-'));
+  for (const args of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base']]) spawnSync('git', args, { cwd: wt });
+  return wt;
+}
+function withBin(bin, fn) {
+  const before = process.env.TIRION_BIN;
+  process.env.TIRION_BIN = bin;
+  try { return fn(); } finally { if (before === undefined) delete process.env.TIRION_BIN; else process.env.TIRION_BIN = before; }
+}
+
+test('builder: when Tirion has no model provider, it says so and uses the stand-in', () => {
+  const wt = emptyRepo();
+  const bin = fakeTirion(1, { outcome: { status: 'failed' }, error: 'Choose primary credentials in this Provider profile\'s Authentication settings' });
+  const built = withBin(bin, () => build('NS-1', wt, 'ticket'));
+  assert.match(built.who, /^stand-in demo\/NS-1 \(Tirion exit 1, failed: Choose primary credentials/);
+  assert.deepEqual(built.files.sort(), ['app/due.js', 'test/due.test.js']);
+});
+
+test('builder: when Tirion succeeds, its output is committed as is', () => {
+  const wt = emptyRepo();
+  const bin = fakeTirion(0, { outcome: { status: 'completed' } }, true);
+  const built = withBin(bin, () => build('NS-1', wt, 'ticket'));
+  assert.equal(built.who, 'Tirion exit 0, completed');
+  assert.deepEqual(built.files, ['app/x.js']);
 });
