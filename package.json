@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Night Shift PM: Tirion writes, an Omega crew tests and fixes overnight, a tacitme channel coordinates, a human approves.",
+  "license": "Apache-2.0",
   "type": "module",
   "engines": { "node": ">=22.20" },
   "scripts": {
