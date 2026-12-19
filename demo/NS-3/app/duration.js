@@ -2,7 +2,13 @@
 const UNIT = { d: 24 * 60, h: 60, m: 1 };
 
 export function minutes(text) {
-  const parts = text.trim().match(/^(\d+[dhm]\s*)+$/) ? [...text.matchAll(/(\d+)([dhm])/g)] : [];
-  if (parts.length === 0) return null;
-  return parts.reduce((sum, [, n, unit]) => sum + Number(n) * UNIT[unit], 0);
+  let total = 0;
+  let digits = '';
+  let parts = 0;
+  for (const ch of text.trim()) {
+    if (ch >= '0' && ch <= '9') digits += ch;
+    else if (ch in UNIT && digits) { total += Number(digits) * UNIT[ch]; digits = ''; parts += 1; }
+    else if (ch.trim() !== '' || digits) return null;
+  }
+  return parts > 0 && !digits ? total : null;
 }

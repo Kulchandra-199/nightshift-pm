@@ -123,9 +123,12 @@ The crew and Tirion take any model; the model is one environment variable.
 
 ## Code quality
 
-SonarQube Cloud analyses the repo with automatic analysis (`.sonarcloud.properties`). `demo/*/app` is excluded from
-the sources: each stand-in has a bug planted on purpose. The code is also checked locally with
-`eslint-plugin-sonarjs`'s recommended rules (clean).
+SonarQube Cloud analyses the repo with automatic analysis (`.sonarcloud.properties`), on the default quality gate,
+unchanged. Only generated output (`reports/`, `runs/`, worktrees) is left out. The demo stand-ins in `demo/*/app` are
+analysed like everything else; the one carve-out is duplicate-code detection (`sonar.cpd.exclusions`), because each
+stand-in is by design a near-copy of the real `app/` file the crew turns it into. Their planted bugs are logic bugs
+that the tests catch, not anything Sonar's rules would flag. The code is also checked locally with
+`eslint-plugin-sonarjs`'s recommended rules, demo stand-ins included (clean).
 
 ## Files
 
