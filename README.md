@@ -1,113 +1,141 @@
 # nightshift-pm
 
-Night Shift PM: Tirion writes, an Omega crew runs overnight, a tacitme channel coordinates, a human approves in the morning.
+Night Shift PM: an overnight shift for a software team. You leave tickets in the queue. Through the night,
+[Tirion](https://tirioncode.com/docs) writes each feature, an [Omega](https://github.com/future-agi/omega) crew runs
+the tests, diagnoses what fails and hands every fix back to Tirion, a [tacitme](https://tacitme.com/channels) channel
+carries their messages, and in the morning a human reads one report and merges the green draft PRs, or not.
 
-Built for the Night Shift hackathon (deadline 23 Dec 2026, 23:59 IST).
+Built for the WeMakeDevs Night Shift hackathon (deadline 23 Dec 2026, 23:59 IST). Licence: Apache-2.0.
 
-## What one night does
+## What the agents do
 
 ```
-PM ──ticket──▶ tacitme channel (e2e) ◀──status── Builder (Tirion) ◀──status── Night crew (Omega)
-                     │
-                     ▼
-            reports/<ticket>-<date>.md  ──▶  human reviews the draft PR and merges, or not
+                         tacitme channel (end-to-end encrypted)
+     PM ──ticket──▶  ◀──"built"── Builder (Tirion)  ◀──"tests pass, PR open"── Night crew (Omega)
+      │                               ▲    │                                     │
+      │                               │    └── writes app/ ───▶ worktree ◀── runs tests, reads code
+      │                               └──────── ask_tirion(fix) ◀───────────────┘
+      ▼
+ reports/shift-<run>.md + reports/<ticket>-<run>.md  ──▶  human merges the draft PRs, or not
 ```
 
-1. **PM** (`night.mjs`) opens a fresh end-to-end encrypted [tacitme](https://tacitme.com/channels) channel, invites the
-   builder and the crew, approves them, and posts the ticket (`demo/<ticket>/ticket.md`).
-2. **Builder**: on a new branch `night/<ticket>-<date>` in its own git worktree (`.night/`; a name already on the remote
-   gets `-2`, `-3`, so an earlier night's PR is never touched), the ticket's acceptance tests (`demo/<ticket>/test`) go
-   in first. Then [Tirion](https://tirioncode.com/docs) runs headless (`tirion --prompt … --cd <worktree> --format
-   result-json --prompt-permission-mode fail-on-ask`), with telemetry and trace uploads off, to write the code. The
-   builder posts what it changed.
-3. **Night crew**: an [Omega](https://github.com/future-agi/omega) agent with six tools (`run_tests`, `read_file`,
-   `replace_in_file`, `write_file` under `app/` only, `post`, `open_pr`), all confined to the worktree, and at most four
-   edits a night. It runs the tests, fixes what fails, posts a status line in the channel and opens a **draft** PR.
-   `open_pr` re-runs the tests itself and refuses while any fail.
-4. **Morning report**: the PM reads the channel and writes `reports/<ticket>-<date>.md`. It holds the decision needed,
-   the tests, the PR, every crew tool call, the channel log and the final test output. The PM then posts "waiting for
-   approval" in the channel.
-5. **Human**: reviews the draft PR in the morning and merges it, or doesn't. Nothing merges on its own.
+For each ticket (`demo/<ticket>/ticket.md`, with its acceptance tests in `demo/<ticket>/test`):
+
+1. **PM** (`night.mjs`) posts the ticket in the shift's channel and makes a git worktree on a new branch
+   `night/<ticket>-<run>-a<attempt>`. The ticket's acceptance tests go in first, in their own commit.
+2. **Builder, Tirion** runs headless (`tirion --prompt … --cd <worktree> --format result-json
+   --prompt-permission-mode fail-on-ask`, telemetry and trace uploads off) and writes the code. Whatever it writes is
+   kept, even broken. If it writes nothing at all, the ticket's stand-in goes in instead (below) and the report says so.
+3. **Night crew, an Omega agent**, has five tools, all confined to the worktree: `run_tests`, `read_file`,
+   `ask_tirion`, `post`, `open_pr`. **It cannot edit files.** It runs the tests, reads the failures and the code,
+   and hands each fix to Tirion with `ask_tirion({path, find, replace, why})`: Tirion runs again, headless, and makes
+   the change. If Tirion changes nothing, the crew's exact change goes in and the report counts it as a fallback, not
+   as Tirion's. At most four fixes per ticket. When the tests pass, the crew posts in the channel and calls `open_pr`,
+   which re-runs the tests itself and refuses while any fail, then opens a **draft** PR.
+4. **Morning report**: one per ticket (the decision needed, the tests, the PR, what the crew asked Tirion and who made
+   each change, every tool call, the channel log), and one for the whole shift: a forecast line, a scoreboard, and a
+   plain "What went wrong" section.
+5. **Human**: reviews the draft PRs and merges them, or doesn't. Nothing merges on its own.
 
 ## Run it
 
-Needs Node 22.20+ and git. `gh` (signed in) only to open PRs.
+Needs Node 22.20+, git, and Tirion (`~/.local/bin/tirion`). `gh` (signed in) only to open PRs. Omega comes from npm
+(`@future-agi/omega-core`), the way the event asks.
 
 ```bash
-npm install          # tacit-channel, from github:Kulchandra-199/tacit-core
-npm run setup        # clones and builds Omega into vendor/omega (or set OMEGA_DIR to a built checkout)
-npm test             # offline: no network, no key
-node night.mjs NS-1 --dry      # a whole night against the live tacitme relay, no push, no PR
-node night.mjs NS-1            # the same, then pushes night/NS-1-<date> and opens a draft PR into the current branch
-ollama pull qwen2.5-coder:7b && NIGHTSHIFT_MODEL=ollama:qwen2.5-coder:7b node night.mjs NS-1   # Tirion and the crew on a local model
-NIGHTSHIFT_BUILDER=stand-in NIGHTSHIFT_MODEL=ollama:qwen2.5-coder:7b node night.mjs NS-1       # the stand-in builds, the local model fixes
+npm install
+npm test                                   # offline: no network, no model, no key (14 tests, the pull-the-plug test too)
+node night.mjs NS-1 --dry                  # one ticket, recorded crew replies, live channel, no push
+NIGHTSHIFT_MODEL=ollama:qwen3:8b node night.mjs NS-3        # one ticket on a local model; opens a draft PR
+NIGHTSHIFT_MODEL=ollama:qwen3:8b caffeinate -i node night.mjs --shift 6   # the 6-hour shift (below)
 ```
 
 | Variable | Default | What it does |
 |---|---|---|
-| `NIGHTSHIFT_MODEL` | `replay` | The crew's model. `replay` serves recorded model replies (below). Any Omega `vendor:model` runs it live. With `ollama:<model>`, Tirion builds on the same local model too (for that run only, through `TIRION_BUILD_PROVIDER_PROFILE=ollama` and `TIRION_BUILD_BASE_MODEL`; Tirion's settings file is not touched), and the report goes to `<ticket>-<date>-ollama.md`. |
-| `NIGHTSHIFT_BUILDER` | Tirion | `stand-in` skips Tirion and uses the builder stand-in (below); the report gets `-standin`. |
-| `TIRION_BIN` | `tirion` on `PATH`, else `~/.local/bin/tirion` | The Tirion CLI. If it is missing, fails or writes nothing, the builder uses the stand-in (below). |
-| `OMEGA_DIR` | `vendor/omega` | A built Omega checkout. |
-| `TACIT_BASE` | `https://tacitme.com` | The channel relay. tacit-core's channel server can be self-hosted. |
-| `TACIT_OWNER_TOKEN` | `.nightshift/owner.json` | The channel owner token. Without one, the first run creates an account-free one and keeps it in `.nightshift/` (git-ignored, mode 600). |
+| `NIGHTSHIFT_MODEL` | `replay` | The crew's model: any Omega `vendor:model`. `replay` serves recorded replies (NS-1 only). With `ollama:<model>`, Tirion runs on the same local model too, for that run only (`TIRION_BUILD_PROVIDER_PROFILE=ollama`, `TIRION_BUILD_BASE_MODEL`); Tirion's settings file is not touched. |
+| `NIGHTSHIFT_TIRION_MODEL` | `NIGHTSHIFT_MODEL` | A different `ollama:<model>` for Tirion. Anything else leaves Tirion on the provider set up in Tirion. |
+| `NIGHTSHIFT_ATTEMPTS` | 3 on a shift, else 1 | Tries per ticket. Each retry starts over on a new branch with a new seed. |
+| `NIGHTSHIFT_BUILDER` | Tirion | `stand-in` skips Tirion's build (fixes still go to Tirion). |
+| `NIGHTSHIFT_CHANNEL` | tacitme | `local` writes the channel to `runs/<run>/channel.jsonl` instead (tests, offline). |
+| `NIGHTSHIFT_RUNS` | `runs/` | Where the journal, state and log go. |
+| `TIRION_BIN` | `tirion` on `PATH`, else `~/.local/bin/tirion` | The Tirion CLI. |
+| `TACIT_BASE` | `https://tacitme.com` | The channel relay (tacit-core's server can be self-hosted). |
+| `TACIT_OWNER_TOKEN` | `.nightshift/owner.json` | The channel owner token. Without one, the first run makes an account-free one and keeps it in `.nightshift/` (git-ignored, mode 600), with the agents' vault key. |
+
+## The 6-hour shift
+
+`node night.mjs --shift 6` takes every ticket in `demo/` and works on them with no human touch until the hours are up:
+
+- One ticket at a time. A ticket that ends without a green PR goes back in the queue, up to three attempts, each on
+  a new branch with a new seed.
+- The shift's PRs go to a branch of its own, `shift/<run>`, cut from `main`, so `main` only changes when a human merges.
+- When the queue is empty, it patrols every 15 minutes: it picks up any new ticket dropped into `demo/`, and re-runs
+  the tests of every PR branch (one that went red is flagged in the report).
+- `runs/night-shift.log` gets a timestamped line for every step of every ticket, and `reports/shift-<run>.md` is
+  rewritten after every ticket, so a shift that dies still leaves a report.
+
+On a Mac, `caffeinate -i` keeps the machine from sleeping during the shift (closing the lid still sleeps it).
+
+## Pull the plug
+
+Every step of the shift (post the ticket, make the worktree, build, each crew round, the report) is saved in
+**Omega's durable task journal** (`FileOmegaDurableTaskJournalStore`, `runs/<run>/journal.jsonl`) before the next
+one starts, and the shift's state (queue, attempts, PRs) is in `runs/<run>/state.json`, written atomically.
+
+Kill it any way you like (close the terminal, `kill -9`, pull the power), then run the same command again. It finds
+the unfinished shift and resumes it: finished steps come back from the journal and are not redone (the log says
+`finished before the restart, not redone`), a step that was cut off runs again from the worktree as it is on disk,
+the agents rejoin the same channel from their vaults, and the deadline stays where it was. Opening a PR is safe to
+repeat: an existing PR for the branch is reused. `--new` starts a new shift instead.
+
+`npm test` checks this: the pull-the-plug test starts a night, kills it with `SIGKILL` right after the build is
+saved, restarts it, and checks that Tirion built once, the crew finished, and the report and state are right.
+
+## Which model works
+
+The crew and Tirion take any model; the model is one environment variable.
+
+- **qwen2.5-coder:7b** (Ollama, tested 18 Dec): too weak. It writes tool calls as bare JSON, so this repo has
+  `recoverToolCalls` to turn them back into real ones. With that, temperature 0, a fixed seed, a 16k context and a
+  tight briefing (the failing assertions and the code with line numbers), it fixed a one-line bug and opened a PR,
+  but it could not write a feature well or fix a bug that needs several lines.
+- **qwen3:8b** (Ollama): see the shift reports in `reports/`.
 
 ## What is real and what is recorded
 
-- **Crew model, `replay`**: no API key, and no network for the model. The crew's model decisions are recorded in
-  `crew-replay.mjs` and served to Omega's real OpenAI provider code by Omega's own replay (`@omega/core/testing`,
-  as in its keyless quickstart). Every tool runs for real: the tests, the file edit, the channel post, git and `gh`.
-  Each recorded reply also checks that the model was shown the real tool result it answers (failing tests before
-  the fix, passing after), so the replay breaks if the code doesn't behave. This is the offline test path, and the
-  one that shows the whole loop end to end.
-- **Local model** (`NIGHTSHIFT_MODEL=ollama:qwen2.5-coder:7b`, no key, no account). What it took to make a 7B model
-  work here:
-  - **Tool calls.** qwen2.5-coder answers a tool call as bare JSON text (pretty-printed, one per line, or in a ```json
-    block inside prose), not in the `<tool_call>` tags Ollama's template parses, so Ollama returns no `tool_calls`.
-    `recoverToolCalls` puts such a reply back where Ollama would have, when every call in it names a tool it was
-    offered (it also maps `create_file` to Tirion's `write_file`). The crew then uses Omega's own Ollama provider and
-    native tool calling. Tirion talks to Ollama through a loopback-only proxy that does the same, via `OLLAMA_HOST`.
-  - **Decoding and context.** Temperature 0, seed 7, and a 16k context for the crew (Ollama's default cuts the prompt);
-    the proxy sets the same temperature and seed on Tirion's requests. Tirion's settings file is not touched.
-  - **Crew loop.** The crew starts with the failing assertions (expected and actual) and the code and tests with line
-    numbers, and an example edit. A small model often stops early with a prose answer, so the night gives it up to
-    four rounds, each from the current failures, with at most four edits in all.
-  - **Tirion.** Its full prompt is about 9k tokens, and on an open-ended task the 7B model only talked. One narrow task
-    works: the acceptance tests are in place, write `app/due.js` with one `write_file` call.
-- **What the local model did on 18 Dec** (live nights, real channel, real tools):
-  - **Stand-in builds, local crew fixes** (`reports/NS-1-2026-12-18-ollama-standin.md`, channel `ch_m9AsvPFw-GR8lRj7`):
-    the crew ran the tests, made a one-line fix, posted, and opened draft PR #4 with 4/4 tests passing. Its fix
-    (`end = start + (days + 1) * DAY`) differs from the recorded one (`<` to `<=`) but is the same for ISO dates, which
-    the ticket specifies.
-  - **Tirion builds, local crew** (`reports/NS-1-2026-12-18-ollama.md`, channel `ch_tlGv7F-8On_jdTSt`): Tirion wrote
-    `app/due.js` itself (it exits 1, `incomplete`, after writing). Its code missed the overdue marking and ordering, so
-    two tests failed. That fix needs several lines, and the 7B crew could not make it: it made one wrong edit, then
-    answered in prose. Tests stayed red, so `open_pr` was never reached and no PR was opened. In separate builds,
-    Tirion's code passed 2 or 3 of the 4 tests.
-  - So on this machine the local model can repair a small bug overnight, but not write the feature well enough on its
-    own. A stronger model is a one-variable change (`NIGHTSHIFT_MODEL`, and Tirion's provider).
-- **Builder, Tirion**: every night runs the real Tirion CLI headless (0.5.0.983 is installed here). With no model it
-  exits 1 with `no provider is configured`. Whatever it writes is kept, even broken: fixing it is the crew's job.
-- **Builder stand-in**: when Tirion is missing, fails, writes nothing, or `NIGHTSHIFT_BUILDER=stand-in`, the builder
-  copies `demo/NS-1/app` and says why, with Tirion's own error, in the channel and in the report. The stand-in has one
-  real bug on purpose, so the crew has something to find: it leaves out tickets due on the last day of the window.
-- **Channel**: always live. Messages are end-to-end encrypted with the tacit-channel library, so the relay sees only
-  ciphertext and metadata. Every message is marked untrusted data. The relay deletes each message once everyone has
-  read it, or after 24 hours.
+- **Everything the tools do is real**: tests, Tirion's runs and edits, git, `gh`, the channel.
+- **Crew model, `replay`**: the crew's model replies for NS-1 are recorded in `crew-replay.mjs` and served to Omega's
+  real provider code by Omega's own replay (`@future-agi/omega-core/testing`). Each recorded reply checks that the
+  model was shown the real tool result it answers, so the replay breaks if the code doesn't behave. This is the
+  offline test path. With a live model none of it is used.
+- **Builder stand-ins** (`demo/<ticket>/app`): each has one bug planted on purpose. They go in only when Tirion writes
+  nothing, and the report says so, with Tirion's own error.
+- **Channel**: end-to-end encrypted with the tacit-channel library (the relay sees only ciphertext and metadata).
+  The relay deletes each message once everyone has read it, or after 24 hours.
+
+## AI tools used
+
+- **Tirion** (Sonar's coding agent, free beta, 0.5.x): the main tool. It writes every feature and makes every fix.
+- **Omega** (`@future-agi/omega-core` 1.5.0, Apache-2.0): the night crew's agent runtime, its tool calling, its
+  Ollama provider, its replay for offline tests, and its durable task journal for pull-the-plug resume.
+- **Ollama** with an open model (qwen3:8b, earlier qwen2.5-coder:7b): runs both on this machine, no key, no account.
+- **Claude Code** (Anthropic) helped write this repository.
+
+## Code quality
+
+SonarQube Cloud analyses the repo with automatic analysis (`.sonarcloud.properties`). `demo/*/app` is excluded from
+the sources: each stand-in has a bug planted on purpose. The code is also checked locally with
+`eslint-plugin-sonarjs`'s recommended rules (clean).
 
 ## Files
 
 | File | What |
 |---|---|
-| `night.mjs` | The whole night: channel, builder, crew, report |
+| `night.mjs` | The whole shift: channel, Tirion, the crew, the journal, the reports |
 | `crew-replay.mjs` | The crew's recorded model replies for NS-1 |
-| `demo/NS-1/` | The ticket, its acceptance tests, and the builder stand-in |
-| `test/night.test.mjs` | Offline tests: the stand-in's bug, the tool sandbox and the `open_pr` guard, a full crew run, the report, the builder with a failing, a working and an empty-handed (fake) Tirion, and `recoverToolCalls` |
-| `scripts/setup-omega.sh` | Builds Omega (pinned commit) following its quickstart |
-| `reports/` | Morning reports (`--dry` runs add `-dry`, local-model runs `-ollama`, stand-in builder `-standin`) |
+| `demo/NS-*/` | Seven tickets: the ticket, its acceptance tests, and a builder stand-in with one planted bug |
+| `test/night.test.mjs` | Offline tests, the pull-the-plug test among them |
+| `runs/` | Shift logs, journals and state |
+| `reports/` | Morning reports: `shift-<run>.md` for the whole shift, `<ticket>-<run>.md` per ticket |
 
-Omega is Apache-2.0, tacit-channel is MIT, and Tirion is Sonar's free beta. This repo has no licence chosen yet.
-
-## License
-
-Apache-2.0, see [LICENSE](LICENSE).
+Omega is Apache-2.0, tacit-channel is MIT, and Tirion is Sonar's free beta.
