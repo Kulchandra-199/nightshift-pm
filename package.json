@@ -1,17 +1,20 @@
 {
   "name": "nightshift-pm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Night Shift PM: Tirion writes, an Omega crew tests and fixes overnight, a tacitme channel coordinates, a human approves.",
+  "description": "Night Shift PM: an overnight shift. Tirion builds and fixes, an Omega crew tests and diagnoses, a tacitme channel coordinates, a human approves.",
   "license": "Apache-2.0",
   "type": "module",
-  "engines": { "node": ">=22.20" },
+  "engines": {
+    "node": ">=22.20"
+  },
   "scripts": {
-    "setup": "sh scripts/setup-omega.sh",
     "night": "node night.mjs",
+    "shift": "node night.mjs --shift 6",
     "test": "node --test 'test/*.test.mjs' 'test/*.test.js'"
   },
   "dependencies": {
+    "@future-agi/omega-core": "1.5.0",
     "tacit-channel": "github:Kulchandra-199/tacit-core"
   }
 }
