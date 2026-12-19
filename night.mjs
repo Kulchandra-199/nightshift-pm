@@ -17,7 +17,12 @@ const realFetch = globalThis.fetch.bind(globalThis); // captured before Omega's 
 const TACIT = process.env.TACIT_BASE ?? 'https://tacitme.com';
 const RUNS = process.env.NIGHTSHIFT_RUNS ?? path.join(ROOT, 'runs');
 const REPLAY_MODEL = 'openai:gpt-4o-mini'; // the wire format the recorded replies use; no request leaves the machine
-const MAX_FIXES = 4; // fixes the crew may hand Tirion per ticket attempt; then it stops and says so in the report
+const MAX_FIXES = 4;
+// qwen3 thinks before every tool call unless told not to; on a laptop that is minutes a call. NIGHTSHIFT_THINK=low|medium|high|true turns it on.
+const thinking = () => { const t = process.env.NIGHTSHIFT_THINK ?? 'false'; return t === 'true' || (t !== 'false' && t); };
+// recoverToolCalls reads a streamed answer whole before Omega sees a byte of it, and a thinking model on a laptop can
+// take minutes to answer: Omega's 60 s first-byte limit would abort it. Ten minutes, unless set otherwise.
+process.env.OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS ??= '600000'; // fixes the crew may hand Tirion per ticket attempt; then it stops and says so in the report
 
 const sh = (cmd, args, cwd, env) => {
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', env: env ?? process.env });
@@ -351,7 +356,7 @@ export async function runCrew({ ticket, ticketId = 'NS-1', wt, post, openPr, fix
   // ollama: models use Ollama's native tool calling, a 16k context (its default cuts the prompt), temperature 0 and the
   // attempt's seed, with tool calls written as bare JSON put back where Ollama would have (recoverToolCalls).
   const providers = model.startsWith('ollama:') ? [createOllamaChatProvider({ id: model, model: model.slice('ollama:'.length),
-    numCtx: 16384, options: { temperature: 0, seed }, fetch: recoverToolCalls(realFetch) })] : undefined;
+    numCtx: 16384, keepAlive: '30m', think: thinking(), timeoutMs: 600000, options: { temperature: 0, seed }, fetch: recoverToolCalls(realFetch) })] : undefined;
   // A live model may stop early (an answer while tests still fail, or no open_pr). It gets up to four rounds, each
   // starting from the current failures and code; the fix cap carries over.
   let content = '';
