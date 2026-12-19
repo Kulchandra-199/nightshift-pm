@@ -107,3 +107,7 @@ NIGHTSHIFT_BUILDER=stand-in NIGHTSHIFT_MODEL=ollama:qwen2.5-coder:7b node night.
 | `reports/` | Morning reports (`--dry` runs add `-dry`, local-model runs `-ollama`, stand-in builder `-standin`) |
 
 Omega is Apache-2.0, tacit-channel is MIT, and Tirion is Sonar's free beta. This repo has no licence chosen yet.
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE).
