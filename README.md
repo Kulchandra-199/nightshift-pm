@@ -47,7 +47,7 @@ npm install
 npm test                                   # offline: no network, no model, no key (14 tests, the pull-the-plug test too)
 node night.mjs NS-1 --dry                  # one ticket, recorded crew replies, live channel, no push
 NIGHTSHIFT_MODEL=ollama:qwen3:8b node night.mjs NS-3        # one ticket on a local model; opens a draft PR
-NIGHTSHIFT_MODEL=ollama:qwen3:8b caffeinate -i node night.mjs --shift 6   # the 6-hour shift (below)
+NIGHTSHIFT_MODEL=ollama:qwen3:8b caffeinate -is node night.mjs --shift 6   # the 6-hour shift (below)
 ```
 
 | Variable | Default | What it does |
@@ -74,7 +74,7 @@ NIGHTSHIFT_MODEL=ollama:qwen3:8b caffeinate -i node night.mjs --shift 6   # the 
 - `runs/night-shift.log` gets a timestamped line for every step of every ticket, and `reports/shift-<run>.md` is
   rewritten after every ticket, so a shift that dies still leaves a report.
 
-On a Mac, `caffeinate -i` keeps the machine from sleeping during the shift (closing the lid still sleeps it).
+On a Mac, plug in and use `caffeinate -is`: it keeps the machine awake on AC power (closing the lid, or a battery near empty, still sleeps it).
 
 ## Pull the plug
 
@@ -99,7 +99,14 @@ The crew and Tirion take any model; the model is one environment variable.
   `recoverToolCalls` to turn them back into real ones. With that, temperature 0, a fixed seed, a 16k context and a
   tight briefing (the failing assertions and the code with line numbers), it fixed a one-line bug and opened a PR,
   but it could not write a feature well or fix a bug that needs several lines.
-- **qwen3:8b** (Ollama): see the shift reports in `reports/`.
+- **qwen3:8b** (Ollama, 5.2 GB, the default now): works, with its thinking turned off for the crew
+  (`NIGHTSHIFT_THINK=false`, the default). With thinking on, every crew round ran past the model-call limit before a
+  single tool call; with it off a tool call takes seconds. Dry night 19-20 Dec over all seven demo tickets, one attempt
+  each ([shift report](reports/shift-20261219-1902.md), [log](runs/night-shift.log)): **5 of 7 green**. Tirion
+  (also qwen3:8b) built every ticket. NS-3: the crew misread the failing test and had Tirion make the same wrong
+  fix four times. NS-7: the crew diagnosed the sort right but kept quoting code that wasn't in the file. The night
+  also slept 10 hours mid-ticket when the laptop's battery hit 1% and carried on where it stopped on wake: run the
+  shift on AC power with `caffeinate -is`.
 
 ## What is real and what is recorded
 
