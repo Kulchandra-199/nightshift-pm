@@ -7,6 +7,10 @@ carries their messages, and in the morning a human reads one report and merges t
 
 Built for the WeMakeDevs Night Shift hackathon (deadline 23 Dec 2026, 23:59 IST). Licence: Apache-2.0.
 
+[![Night Shift PM](media/cover.png)](media/demo.mp4)
+
+Demo video (2:38, captions, no audio): [media/demo.mp4](media/demo.mp4). Every scene is labelled live, replay or real, with its run id and time.
+
 ## What the agents do
 
 ```
