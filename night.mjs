@@ -214,8 +214,17 @@ const tirionBin = () => process.env.TIRION_BIN
 
 // ---- the crew: an Omega agent that tests, diagnoses and hands fixes to Tirion, inside the night's worktree ----
 
+// read_file shows each line with its number and two spaces in front; a small model copies that into `find`, and then the
+// text is not in the file. Strip the numbers before the search.
+export const unnumber = (s) => String(s).replace(/(^|\n)[ \t]*\d{1,4}[ \t]{2}/g, '$1');
+// Does this file parse? `node --check file.js` reports nothing for a file with `export` outside a type:module folder
+// (Node 25), so the text goes in on stdin as a module instead.
+export const parses = (file) => spawnSync(process.execPath, ['--check', '--input-type=module'],
+  { input: fs.readFileSync(file), encoding: 'utf8' });
+
 export function crewTools(makeTool, { wt: dir, post, openPr, fix, fixes = 0 }) {
   const wt = path.resolve(dir);
+  let spent = fixes;
   const inside = (p) => {
     const full = path.resolve(wt, p);
     if (full !== wt && !full.startsWith(wt + path.sep)) throw new Error(`${p} is outside the worktree`);
@@ -238,11 +247,24 @@ export function crewTools(makeTool, { wt: dir, post, openPr, fix, fixes = 0 }) {
       execute: async (args) => {
         const full = inside(args.path);
         if (!full.startsWith(path.join(wt, 'app') + path.sep)) return { ok: false, error: "fixes go under app/; the tests are the ticket's" };
-        const n = fs.readFileSync(full, 'utf8').split(args.find).length - 1;
-        if (n !== 1 || !args.find) return { ok: false, error: `found ${n} occurrences of find in ${args.path}, need exactly 1` };
-        if (fixes >= MAX_FIXES) return { ok: false, error: `${MAX_FIXES} fixes on this ticket already; stop and report` };
-        fixes++;
-        return fix(args);
+        const find = unnumber(args.find ?? '');
+        const replace = unnumber(args.replace ?? '');
+        // A "fix" that sends the same text back changes nothing and would waste one of the four; refuse it free of charge.
+        if (!find.trim()) return { ok: false, error: 'find is empty; copy the exact text from read_file' };
+        if (find === replace) return { ok: false, error: 'find and replace are the same text, so this changes nothing; find the real difference' };
+        const before = fs.readFileSync(full, 'utf8');
+        const n = before.split(find).length - 1;
+        if (n !== 1) return { ok: false, error: `found ${n} occurrences of find in ${args.path}, need exactly 1 (copy it from read_file without the line numbers)` };
+        if (spent >= MAX_FIXES) return { ok: false, error: `${MAX_FIXES} fixes on this ticket already; stop and report` };
+        const out = await fix({ ...args, find, replace });
+        // A change that leaves the file unable to parse turns every test red with no name to read. Undo it and say why.
+        const check = parses(full);
+        if (check.status !== 0) {
+          fs.writeFileSync(full, before);
+          return { ok: false, error: `that change left ${args.path} unable to parse, so it was undone: ${oneLine(check.stderr, 300)}` };
+        }
+        spent++;
+        return out;
       },
     }),
     makeTool({
@@ -270,10 +292,15 @@ export function runTests(wt) {
 const CREW_INSTRUCTIONS = `You are the night crew. Tirion, the coding agent, has written a feature for the ticket; the ticket's
 acceptance tests are in test/. You test and diagnose; Tirion makes every code change.
 1. Run the tests. 2. If any fail, find the bug in the code under app/ and hand the fix to Tirion with ask_tirion: change
-the fewest characters that make the failing tests pass. \`find\` is copied exactly from the file (without its line number)
-and \`replace\` is that text fixed, for example {"path":"app/x.js","find":"if (a > b)","replace":"if (a >= b)","why":"the
-end of the range must be included"}. For a bigger fix, \`find\` can be a whole function and \`replace\` the new one.
-Then run the tests again; if they still fail, read the new failure and try again.
+the fewest characters that make the failing tests pass. \`find\` is copied exactly from the file, without the number and
+the two spaces at the start of each line, and \`replace\` is that text fixed, for example
+{"path":"app/x.js","find":"if (a > b)","replace":"if (a >= b)","why":"the end of the range must be included"}. For a
+bigger fix, \`find\` can be a whole function and \`replace\` the new one. Never send the same text back as \`replace\`: it
+changes nothing. Do not undo your own earlier fix: if the tests still fail, the next fix must be a new change to a
+new line. The ticket says what the code must do; the failing assertion says where it goes wrong.
+If a file under app/ does not parse (a SyntaxError, or a test file that fails with no test name), fix that file first.
+Then run the tests again; if they still fail, read the new failure and try again. If ask_tirion refuses a change, read
+the file again and change a different line.
 3. When the tests pass, post one short status line to the channel. 4. Open a draft PR. 5. Answer with one paragraph for
 the morning report: what was wrong and what Tirion changed. Never change a test.`;
 
@@ -282,8 +309,19 @@ function briefing(ticket, wt, note = '') {
   const tests = runTests(wt);
   const numbered = (dir) => fs.existsSync(path.join(wt, dir)) ? fs.readdirSync(path.join(wt, dir)).filter((f) => f.endsWith('.js')).map((f) =>
     `${dir}/${f}:\n` + fs.readFileSync(path.join(wt, dir, f), 'utf8').split('\n').map((l, i) => `${String(i + 1).padStart(3)}  ${l}`).join('\n')) : [];
-  return `${note}Ticket:\n${ticket}\n\nTests right now: ${tests.passed ? 'pass' : 'FAIL'}\n${tests.summary}\n${tests.passed ? '' : failures(wt)}\n\n`
+  return `${note}Ticket:\n${ticket}\n\nTests right now: ${tests.passed ? 'pass' : 'FAIL'}\n${tests.summary}\n${tests.passed ? '' : failures(wt)}${syntaxErrors(wt)}\n\n`
     + [...numbered('app'), ...numbered('test')].join('\n\n');
+}
+// A file that does not parse fails every test in it with no test name to read. Put the reason in the briefing, in words.
+function syntaxErrors(wt) {
+  const dir = path.join(wt, 'app');
+  if (!fs.existsSync(dir)) return '';
+  const bad = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => {
+    const r = parses(path.join(dir, f));
+    if (r.status === 0) return null;
+    return `app/${f} does not parse:\n${r.stderr.split('\n').filter((l) => l.trim()).slice(0, 4).join('\n')}`;
+  }).filter(Boolean);
+  return bad.length ? `\n${bad.join('\n\n')}\n` : '';
 }
 // The assertion messages (expected and actual) of the failing tests, without stack traces.
 function failures(wt) {
@@ -361,6 +399,9 @@ export async function runCrew({ ticket, ticketId = 'NS-1', wt, post, openPr, fix
   // starting from the current failures and code; the fix cap carries over.
   let content = '';
   for (let round = 1; round <= 4 && !handedOff(toolResults); round++) {
+    // The four fixes are spent and the tests are still red: more rounds can only post and read again, which is what ate
+    // the shift on 2026-12-20. Stop here and let the report say so.
+    if (toolResults.filter((c) => c.name === 'ask_tirion' && okContent(c).ok).length >= MAX_FIXES && !runTests(wt).passed) break;
     const r = await step(`crew-${round}`, async () => {
       const green = runTests(wt).passed;
       const next = green ? 'The tests pass now: post one status line, then call open_pr.'
@@ -545,6 +586,7 @@ async function runTicket({ run, room, step: save, say }, id, attempt) {
     const firstFailure = tests.summary.split('\n').find((l) => l.startsWith('✖')) ?? '';
     return { status, pr: pr.url, report: path.relative(ROOT, file), said: crew.result.content, summary: `${status}, ${pr.url ?? pr.note}`,
       fixes: `${fixes.filter((f) => f.by === 'Tirion').length} / ${fixes.filter((f) => f.by !== 'Tirion').length}`,
+      took: Date.now() - started,
       note: tests.passed ? null : `tests still fail after ${plural(fixes.length, 'fix', 'es')}: ${oneLine(firstFailure)}` };
   });
 }
@@ -658,7 +700,14 @@ async function main(argv) {
 async function work(ctx, saveState) {
   const { run, say } = ctx;
   const retry = (t) => ['no-pr', 'error'].includes(t.status) && t.attempts < run.attempts;
-  const next = () => Object.entries(run.tickets).find(([, t]) => t.status === 'working' || t.status === 'queued' || retry(t));
+  // How long one attempt has been taking, so a retry only starts when the shift has time to finish it.
+  const took = Object.values(run.tickets).map((t) => t.took).filter((n) => typeof n === 'number' && n > 0);
+  const oneAttempt = took.length ? took.reduce((a, b) => a + b, 0) / took.length : 0;
+  const timeForRetry = () => !run.deadline || Date.now() + oneAttempt < Date.parse(run.deadline);
+  // Every queued ticket gets its first try before any failed ticket gets another one: on 2026-12-20 the retries of
+  // NS-1, NS-3 and NS-5 used the whole night and NS-6 and NS-7 were never reached.
+  const next = () => Object.entries(run.tickets).find(([, t]) => t.status === 'working' || t.status === 'queued')
+    ?? (timeForRetry() ? Object.entries(run.tickets).find(([, t]) => retry(t)) : undefined);
   const late = () => run.deadline && Date.now() > Date.parse(run.deadline);
   for (let found = next(); !late() && (found || run.hours); found = next()) {
     if (!found) { await patrol(ctx, saveState); continue; }
